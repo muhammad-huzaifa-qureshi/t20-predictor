@@ -1,9 +1,9 @@
 # T20 Performance and Win Predictor
 Huzaifa Qureshi - 231975 - BSSE 7A
-Supervised by: Mr. Ali Pirzada
 
 [![CI](https://github.com/muhammad-huzaifa-qureshi/t20-predictor/actions/workflows/ci.yml/badge.svg)](https://github.com/muhammad-huzaifa-qureshi/t20-predictor/actions/workflows/ci.yml)
 [![Deploy to GitHub Pages](https://github.com/muhammad-huzaifa-qureshi/t20-predictor/actions/workflows/deploy.yml/badge.svg)](https://github.com/muhammad-huzaifa-qureshi/t20-predictor/actions/workflows/deploy.yml)
+[![Full Stack Docker Build](https://github.com/muhammad-huzaifa-qureshi/t20-predictor/actions/workflows/docker-build.yml/badge.svg)](https://github.com/muhammad-huzaifa-qureshi/t20-predictor/actions/workflows/docker-build.yml)
 
 Machine learning models for international T20 cricket, served through a Flask API and an Angular frontend.
 
@@ -15,6 +15,7 @@ Machine learning models for international T20 cricket, served through a Flask AP
 - A live chase win probability model with per prediction explanations (SHAP values)
 - Full stack application: Flask API and Angular frontend
 - Automated tests and CI/CD with GitHub Actions
+- Containerized with Docker and Docker Compose, with an image build check in CI
 
 ## Screenshots
 
@@ -140,7 +141,7 @@ frontend/  (Angular app, port 4200)
   └── UI colors come from design tokens in frontend/src/styles.css
 ```
 
-The Angular dev server proxies `/api/*` requests to Flask on port 5000 through `frontend/proxy.conf.json`.
+The Angular dev server proxies `/api/*` requests to Flask on port 5000 through `frontend/proxy.conf.json`. In Docker, the frontend container uses `frontend/proxy.conf.docker.json` instead and reaches Flask through the Compose service name `backend`.
 
 ## API reference
 
@@ -227,6 +228,10 @@ Runs after CI succeeds on `main`. Builds Angular for production with the reposit
 
 One time setup: in the repository, open Settings, then Pages, and set Source to **GitHub Actions**.
 
+### Docker build (`docker-build.yml`)
+
+Runs on every push and pull request to `main`. It runs `docker compose build` to check that both images (backend and frontend) build from a clean checkout. It does not push images or deploy anything.
+
 ## Run locally
 
 Use two terminals, both opened in the project root.
@@ -266,12 +271,25 @@ pnpm build
 
 The backend command should end with `8 passed`. The build output is written to `frontend/dist/frontend/browser`.
 
+## Run with Docker
+
+Requires Docker Desktop. From the project root:
+
+```cmd
+docker compose up --build
+```
+
+Open http://localhost:4200. The API runs at http://localhost:5000 (health check: `/health`). Stop everything with `docker compose down`.
+
+The backend image runs Flask with the three XGBoost models. The frontend image runs the Angular dev server, which forwards `/api` requests to the backend service by name through `frontend/proxy.conf.docker.json`.
+
 ## Limitations
 
 - The GitHub Pages site is a static demo. Predictions need the Flask backend running locally.
 - The win model assumes 20 over chases (120 balls).
 - The Part A models (batting, bowling) keep the paper's input features that contain the target, so their high R squared scores are expected and do not reflect genuine forecasting skill.
 - XGBoost and logistic regression perform about the same on win probability. The reason for choosing XGBoost is the built in SHAP explanation, not a large accuracy gap.
+- The Docker setup runs the Angular dev server, which is meant for demos and local use. It is not a production deployment.
 
 ## Tech stack
 
@@ -280,8 +298,8 @@ The backend command should end with `8 passed`. The build output is written to `
 | Models | Python, pandas, XGBoost (trained in `notebooks/model_training.ipynb`) |
 | Backend | Flask |
 | Frontend | Angular 22, TypeScript, CSS design tokens |
-| Tooling | pnpm, pytest |
-| CI and CD | GitHub Actions, GitHub Pages |
+| Tooling | pnpm, pytest, Docker, Docker Compose |
+| CI and CD | GitHub Actions (tests, image build), GitHub Pages |
 
 ## Project structure
 
@@ -289,10 +307,13 @@ The backend command should end with `8 passed`. The build output is written to `
 t20-predictor/
 ├── .github/workflows/
 │   ├── ci.yml              # backend tests and Angular build
-│   └── deploy.yml          # publishes the Angular build to GitHub Pages
+│   ├── deploy.yml          # publishes the Angular build to GitHub Pages
+│   └── docker-build.yml    # checks that both Docker images build
 ├── backend/
 │   ├── app.py              # Flask API
 │   ├── constants.py        # model specs, feature names, validation ranges
+│   ├── Dockerfile
+│   ├── .dockerignore
 │   ├── requirements.txt
 │   ├── models/             # batting_model.json, bowling_model.json, win_model.json
 │   └── tests/test_api.py
@@ -309,16 +330,16 @@ t20-predictor/
 │   │       ├── model-config.ts     # model definitions (fields, examples, labels)
 │   │       └── prediction.service.ts  # HTTP client for the API
 │   ├── proxy.conf.json     # forwards /api to Flask during development
+│   ├── proxy.conf.docker.json  # same, but targets the backend container
+│   ├── Dockerfile
+│   ├── .dockerignore
 │   └── package.json
 ├── notebooks/
 │   └── model_training.ipynb
 ├── paper/
 │   └── Predicting_Players_Performacne.pdf
 ├── screenshots/
-│   ├── First-View.png
-│   ├── Win-Prediction.png
-│   ├── Batting-Predict.png
-│   └── Bowling-Predict.png
+├── compose.yaml            # runs backend and frontend containers together
 └── README.md
 ```
 
