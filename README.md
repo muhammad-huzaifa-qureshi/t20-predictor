@@ -1,4 +1,5 @@
-# T20 Performance and Win Predictor
+# T20 Performance and Win Predictor  
+Academic Project
 Huzaifa Qureshi - 231975 - BSSE 7A
 
 [![CI](https://github.com/muhammad-huzaifa-qureshi/t20-predictor/actions/workflows/ci.yml/badge.svg)](https://github.com/muhammad-huzaifa-qureshi/t20-predictor/actions/workflows/ci.yml)
