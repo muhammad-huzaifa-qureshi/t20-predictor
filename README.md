@@ -1,5 +1,5 @@
 # T20 Performance and Win Predictor  
-Academic Project
+DevOps Academic Project
 Huzaifa Qureshi - 231975 - BSSE 7A
 
 [![CI](https://github.com/muhammad-huzaifa-qureshi/t20-predictor/actions/workflows/ci.yml/badge.svg)](https://github.com/muhammad-huzaifa-qureshi/t20-predictor/actions/workflows/ci.yml)
@@ -283,6 +283,16 @@ docker compose up --build
 Open http://localhost:4200. The API runs at http://localhost:5000 (health check: `/health`). Stop everything with `docker compose down`.
 
 The backend image runs Flask with the three XGBoost models. The frontend image runs the Angular dev server, which forwards `/api` requests to the backend service by name through `frontend/proxy.conf.docker.json`.
+
+## AWS EC2 Deployment
+
+The full Docker Compose stack (`t20-backend` and `t20-frontend`) was deployed on an Ubuntu AWS EC2 instance for live access over the internet.
+
+![AWS EC2 running instance](screenshots/aws-ec2-instance.png)
+
+![Docker Compose containers running on EC2](screenshots/ec2-docker-compose.png)
+
+![Live application running on AWS EC2](screenshots/aws-live-app.png)
 
 ## Limitations
 
