@@ -308,11 +308,11 @@ The full Docker Compose stack (`t20-backend` and `t20-frontend`) was deployed on
 
 ## Limitations
 
-- The GitHub Pages site is a static demo. Predictions need the Flask backend running locally.
+- The GitHub Pages site is a static demo. Live predictions require the Flask backend running (locally or on a cloud host such as AWS EC2).
 - The win model assumes 20 over chases (120 balls).
 - The Part A models (batting, bowling) keep the paper's input features that contain the target, so their high R squared scores are expected and do not reflect genuine forecasting skill.
 - XGBoost and logistic regression perform about the same on win probability. The reason for choosing XGBoost is the built in SHAP explanation, not a large accuracy gap.
-- The Docker setup runs the Angular dev server, which is meant for demos and local use. It is not a production deployment.
+- The Docker setup runs the Angular development server rather than a production static build behind a reverse proxy (such as Nginx with Gunicorn).
 
 ## Tech stack
 
@@ -323,6 +323,7 @@ The full Docker Compose stack (`t20-backend` and `t20-frontend`) was deployed on
 | Frontend | Angular 22, TypeScript, CSS design tokens |
 | Tooling | pnpm, pytest, Docker, Docker Compose |
 | CI and CD | GitHub Actions (tests, image build), GitHub Pages |
+| Cloud | AWS EC2 |
 
 ## Project structure
 
