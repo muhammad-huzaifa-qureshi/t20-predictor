@@ -1,0 +1,618 @@
+\documentclass[11pt,a4paper]{article}
+
+\usepackage[margin=1in]{geometry}
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+\usepackage{lmodern}
+\usepackage{microtype}
+\usepackage{amsmath,amssymb}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{array}
+\usepackage{longtable}
+\usepackage{tabularx}
+\usepackage{listings}
+\usepackage{xcolor}
+\usepackage{float}
+\usepackage{enumitem}
+\usepackage{xurl}
+\usepackage[hidelinks]{hyperref}
+\setlength{\emergencystretch}{3em}
+
+\lstset{
+  basicstyle=\ttfamily\small,
+  backgroundcolor=\color{gray!10},
+  frame=single,
+  rulecolor=\color{gray!40},
+  breaklines=true,
+  columns=fullflexible
+}
+
+\graphicspath{{figures/}}
+
+\title{\textbf{Explainable Live T20 Chase Win Prediction and Automated MLOps Deployment:}\\
+Extending Player Performance Modeling with Monotone XGBoost, Native SHAP Attribution, and Containerized CI/CD}
+
+\author{
+  \textbf{Submitted by}\\
+  Muhammad Huzaifa Qureshi \\
+  Ali Javed Pirzada \\
+  Department of Creative Technologies \\
+  Air University, Islamabad, Pakistan \\
+  \texttt{Email: 231975@students.au.edu.pk} \\
+  \texttt{Repository: github.com/muhammad-huzaifa-qureshi/t20-predictor}
+}
+
+\date{December 2026}
+
+\begin{document}
+
+\maketitle
+\thispagestyle{empty}
+
+\begin{abstract}
+Twenty20 (T20) international cricket is characterized by rapid momentum shifts where real-time decision-making depends on both historical player performance and live match-state forecasting. Existing academic literature predominantly relies on static, pre-aggregated tabular datasets evaluated with black-box or uncalibrated models and lacks reproducible production deployment. Given the minimal margin for error in the compressed 120-ball-per-innings format, coaches, analysts, and broadcasters require transparent, leakage-free predictive frameworks that generalize reliably to unseen matches.
+
+In this work, we first replicate and audit the player performance framework of Thilakarathne (2024) by reconstructing 10,731 batting and 8,044 bowling innings records directly from raw international T20 ball-by-ball data (155,453 valid deliveries), extending the benchmark with eXtreme Gradient Boosting (XGBoost). Our audit uncovers a critical methodological limitation in the baseline formulation: predictors such as Strike Rate and Economy mathematically embed the target variables (Runs and Conceded), inflating R-squared (RSE) above 0.999 without genuine forecasting utility. To address this gap, we introduce a novel, leakage-free live second-innings chase win probability model trained across 72,377 deliveries from 675 full 20-over matches using match-grouped splitting (\texttt{GroupShuffleSplit}). By excluding constant match-level identifiers (Target Score) and enforcing domain monotone constraints on XGBoost, the model prevents match memorization and achieves 0.8108 test accuracy, 0.9054 ROC AUC, and 0.4103 log loss on 135 unseen test matches.
+
+Furthermore, we integrate native XGBoost TreeSHAP attribution (\nolinkurl{pred_contribs=True}) rescaled from log-odds into intuitive win-probability percentage points, eliminating heavy runtime explainability dependencies. Finally, we operationalize all three models within a containerized, two-tier MLOps architecture comprising a Flask 3.1+ REST API and an Angular 22 single-page application, orchestrated via Docker Compose, automated through three GitHub Actions workflows, deployed to an AWS EC2 cloud instance, and managed at runtime using an idempotent Ansible configuration playbook.
+\end{abstract}
+
+\noindent\textbf{Keywords:} T20 Cricket Analytics, Live Win Probability, Explainable AI (XAI), SHAP, XGBoost, Monotone Constraints, Data Leakage, MLOps, Flask, Angular, Docker Compose, GitHub Actions CI/CD, AWS EC2, Ansible.
+
+\newpage
+\tableofcontents
+\newpage
+\listoffigures
+\listoftables
+
+\newpage
+\section*{Acronyms}
+\addcontentsline{toc}{section}{Acronyms}
+\begin{table}[H]
+\centering
+\small
+\begin{tabularx}{\textwidth}{@{}XX@{}}
+\toprule
+\textbf{Acronym \& Definition} & \textbf{Acronym \& Definition} \\
+\midrule
+API: Application Programming Interface & MSE: Mean Squared Error \\
+AUC: Area Under the Receiver Operating Characteristic Curve & NB: Na\"{i}ve Bayes \\
+CI/CD: Continuous Integration / Continuous Deployment & ODI: One Day International \\
+CNN: Convolutional Neural Network & OLS: Ordinary Least Squares \\
+CRR: Current Run Rate & PCA: Principal Component Analysis \\
+DLS: Duckworth-Lewis-Stern Method & REST: Representational State Transfer \\
+DT: Decision Tree & RF: Random Forest \\
+GUI: Graphical User Interface & ROC: Receiver Operating Characteristic \\
+HTTP: Hypertext Transfer Protocol & RRR: Required Run Rate \\
+IT20: Twenty20 International Cricket & RSE: R-Squared Error (Coefficient of Determination, $R^2$) \\
+JSON: JavaScript Object Notation & SHAP: SHapley Additive exPlanations \\
+k-NN: k-Nearest Neighbors & SPA: Single-Page Application \\
+LR: Linear Regression / Logistic Regression (context-specific) & SVM: Support Vector Machine \\
+ML: Machine Learning & T20: Twenty20 Cricket \\
+MLOps: Machine Learning Operations & XAI: Explainable Artificial Intelligence \\
+MLP: Multi-Layer Perceptron & XGBoost: eXtreme Gradient Boosting \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\newpage
+\section{Introduction}
+
+\subsection{Background}
+Cricket is one of the most widely played and passionately followed sports globally, spanning three major international formats: Test matches, One Day Internationals (ODIs), and Twenty20 Internationals (IT20). While Test cricket remains the oldest and most traditional form of the sport, the compressed Twenty20 format---introduced internationally in the mid-2000s---has revolutionized modern cricket through its 120-ball-per-innings structure, explosive scoring rates, and razor-thin margins between victory and defeat. In this high-velocity environment, coaches, team selectors, analysts, and broadcasters increasingly rely on Machine Learning (ML) to evaluate individual player contributions and quantify live match win probabilities.
+
+As summarized in systematic reviews of cricket analytics [5], historical research has predominantly concentrated on pre-match outcome classification (roughly 35\% of published studies) and player performance classification (16\%), whereas quantitative team selection and individual performance forecasting account for only 3\% of the literature. Furthermore, transitioning sports analytics models from exploratory Jupyter notebooks into reliable, transparent, and continuously tested software systems presents two intertwined challenges: methodological rigor in ML modeling and operational rigor in MLOps and DevOps engineering.
+
+From a modeling perspective, recent studies such as Thilakarathne [1] apply Linear Regression and Random Forest to predict batting runs and bowling runs conceded using pre-aggregated historical match tables. While achieving high R-squared (RSE) scores, such formulations often overlook subtle target leakage---where derived rate statistics (such as Strike Rate or Economy) algebraically encode the target variable---and provide no mechanism for live, ball-by-ball outcome forecasting. Conversely, broadcast-style win probability predictors frequently suffer from row-level train/test splitting leakage (allowing deliveries from the same match to appear in both training and evaluation sets) or operate as opaque black boxes that cannot explain why a win probability shifted after a boundary or wicket.
+
+From a DevOps and software engineering perspective, academic ML projects rarely progress beyond static notebooks or manual local dashboards (e.g., Power BI reports [1]). Without versioned model artifacts, strict API input validation, automated unit testing, reproducible containerization, and Continuous Integration/Continuous Deployment (CI/CD) pipelines, predictive models remain brittle and difficult to verify or deploy in real-world workflows.
+
+\subsection{Problem Statement and Objectives}
+This research addresses both the methodological gaps in T20 cricket prediction and the engineering gaps in academic ML deployment. Specifically, the core objectives of this study are:
+\begin{enumerate}
+    \item \textbf{Faithful Baseline Replication and Leakage Audit:} Reconstruct player batting and bowling innings tables directly from raw IT20 ball-by-ball delivery records, benchmark Linear Regression and Random Forest against XGBoost, and formally audit the baseline feature set for algebraic target leakage.
+    \item \textbf{Leakage-Free Live Win Probability Forecasting:} Design and validate a second-innings live chase win probability model that prevents match-level autocorrelation leakage and target-score memorization while respecting domain monotonicity.
+    \item \textbf{Zero-Dependency Explainable AI (XAI):} Provide exact, per-prediction Shapley explanations rescaled into intuitive win-probability percentage points without introducing heavy external explainability dependencies at serving time.
+    \item \textbf{Production-Grade Containerized MLOps Delivery:} Package the trained models into a validated Flask REST API and an interactive Angular 22 web application, orchestrated via Docker Compose and verified through automated GitHub Actions CI/CD, public cloud deployment, and automated container configuration management.
+\end{enumerate}
+
+\subsection{Contributions}
+To achieve these objectives, we present the T20 Performance \& Win Predictor: an end-to-end, explainable, and containerized MLOps system. Our primary contributions are summarized as follows:
+\begin{itemize}
+    \item \textbf{Baseline Replication and Leakage Audit (Part A):} We reproduce Thilakarathne [1] from raw ball-by-ball IT20 records (155,453 valid deliveries), reconstructing 10,731 batting and 8,044 bowling innings summaries, benchmarking Linear Regression and Random Forest against XGBoost, and documenting the algebraic target leakage inherent in Strike Rate and Economy predictors.
+    \item \textbf{Leakage-Free Live Chase Win Probability Model (Part B):} We formulate a second-innings chase classifier over 72,377 live deliveries across 675 full 20-over matches using match-grouped splitting (\texttt{GroupShuffleSplit}), removing constant match-level identifiers (Target Score) to prevent memorization, and applying domain-informed monotone constraints to XGBoost.
+    \item \textbf{Zero-Dependency Native SHAP Explainability:} We leverage XGBoost's native \nolinkurl{pred_contribs=True} TreeSHAP engine in the Flask backend, rescaling log-odds contributions into additive win-probability percentage points so every API response and UI prediction includes a verified ``Why this prediction?'' breakdown.
+    \item \textbf{Production-Style DevOps, Cloud Deployment, and Configuration Management:} We package the Flask API and Angular 22 Single-Page Application (SPA) into isolated Docker containers orchestrated via Docker Compose, backed by an 8-test pytest suite, three GitHub Actions workflows (\texttt{ci.yml}, \nolinkurl{docker-build.yml}, and \texttt{deploy.yml}), live public deployment on AWS EC2, and idempotent container package management via Ansible.
+\end{itemize}
+
+\subsection{Outline}
+The remainder of this report is organized as follows. Section 2 reviews related literature across cricket match outcome prediction, player performance modeling, live in-play forecasting, data leakage, explainable AI, and MLOps engineering, culminating in a structured comparative summary. Section 3 establishes the theoretical background for the regression, classification, boosting, TreeSHAP, and evaluation metrics used in this work. Section 4 details our methodology, covering dataset reconstruction, Part A replication and leakage analysis, Part B live chase modeling, native SHAP rescaling, full-stack architecture, Docker/CI/CD automation, and AWS EC2/Ansible operations. Section 5 presents empirical results, integrity checks, SHAP explanations, and deployment verification. Section 6 compares our findings against the baseline study and discusses key insights. Section 7 outlines limitations and future work, Section 8 concludes the paper, and Section 9 lists all 30 cited references.
+
+\section{Related Work}
+Research at the intersection of machine learning, sports analytics, and software engineering spans several distinct threads: pre-match outcome classification, individual player performance forecasting, live in-play win probability estimation, methodological safeguards against data leakage, explainable AI (XAI), and operational MLOps deployment. This section synthesizes 30 foundational and domain-specific works across these areas to situate our contributions.
+
+\subsection{Match Outcome and Team Composition Prediction}
+Early machine learning applications in cricket focused primarily on pre-match or innings-level outcome classification in One Day Internationals (ODIs). Kaluarachchi and Varde [13] introduced CricAI, a Bayesian classification tool that predicted ODI match outcomes using pre-match contextual attributes such as toss result, home-ground advantage, day/night scheduling, and team rankings. Extending beyond macro team indicators, Jhanwar and Pudi [2] modeled ODI team strength from a team-composition perspective by aggregating five batting attributes and six bowling attributes per player across matches from 2010 to 2014, achieving 70.05\% accuracy with k-Nearest Neighbors (k-NN) over Support Vector Machines (SVM), Logistic Regression, Random Forest, and Decision Trees.
+
+Subsequent studies explored deeper architectures and richer feature encodings. Manivannan and Kausik [3] applied a four-layer shallow Convolutional Neural Network (CNN) over 2,581 players and 474 ODI matches (2013--2017) extracted from ESPNcricinfo, reaching 70\% prediction accuracy while avoiding overfitting on moderate sample sizes. Wickramasinghe [4] employed a Na\"{i}ve Bayes classifier across 14 batting, bowling, team, and contextual attributes from ICC records (2018--2020), reporting 80.71\% accuracy with k-fold cross-validation. Shakil et al. [7] benchmarked ZeroR, Decision Tree, Random Forest, and XGBoost on 16 attributes sourced from Cricsheet (2004--2018), demonstrating that XGBoost achieved the highest accuracy at 85.48\%. Similarly, Hasanika et al. [8] evaluated Logistic Regression, Multi-Layer Perceptrons (MLP), Gaussian Na\"{i}ve Bayes, and Linear Discriminant Analysis on ODI matches (2015--2020), with Logistic Regression and MLP tying at 70\% accuracy.
+
+In the Twenty20 domain, Kampakis and Thomas [15] investigated English County Twenty20 matches (2009--2014) by engineering over 500 hierarchical team and player features and testing Na\"{i}ve Bayes, Logistic Regression, Random Forests, and Gradient Boosted Decision Trees, outperforming standard betting market baselines. Collectively, Wickramasinghe's systematic review [5] of 59 publications (2001--2021) across Google Scholar, ScienceDirect, Scopus, and Web of Science highlighted that while match outcome prediction dominates cricket ML research (35\%), team selection and individual player performance modeling remain significantly underexplored (3\%).
+
+\subsection{Player Performance Forecasting and Team Selection}
+Evaluating individual player contributions is essential for squad rotation, auction valuation, and tactical match-ups. Lemmer [20] proposed statistical performance measures for team selection after short cricket series, while Davis et al. [19] developed expected-runs and player evaluation metrics tailored specifically to the high-variance T20 format. Akhtar et al. [21] introduced probabilistic player rating models accounting for match context in Test cricket, illustrating the importance of contextualizing raw averages.
+
+Applying supervised learning directly to player statistics, Passi and Pandey [6] predicted ODI runs scored and wickets taken using seven batting attributes and five bowling attributes with Na\"{i}ve Bayes, SVM, Decision Trees, and Random Forest, finding Random Forest achieved the highest accuracy (90.74\% for runs and 92.25\% for wickets). Most directly relevant to our work, Thilakarathne [1] investigated T20I player performance prediction (2005--2023) using pre-aggregated Kaggle batting (51,738 rows) and bowling (28,138 rows) tables. Applying mean imputation, label encoding, Principal Component Analysis (PCA), and correlation analysis, Thilakarathne selected \{Balls, Fours, Sixes, Strike Rate\} to predict batting Runs and \{Fours, Sixers, Balls, Economy\} to predict bowling runs Conceded, concluding that Random Forest outperformed Linear Regression and visualizing team selection insights in a Power BI dashboard. However, as our replication audit reveals, relying on pre-aggregated rate features (Strike Rate and Economy) introduces algebraic target leakage---a limitation we formally diagnose and resolve in this study.
+
+\subsection{Live In-Play Win Probability Modeling}
+Unlike pre-match classifiers, live in-play win probability models update dynamically as every ball or over is bowled. Foundational resource-based modeling in limited-overs cricket began with Duckworth and Lewis [17], who formulated a two-factor mathematical model of remaining scoring resources as a function of overs and wickets remaining to reset targets in rain-interrupted matches. Stern [18] later extended this framework into the Duckworth-Lewis-Stern (DLS) method to accommodate modern T20 and ODI scoring acceleration.
+
+Building on resource-remaining concepts, Bailey and Clarke [12] pioneered in-play ODI match outcome prediction across 2,200 matches using weighted multiple linear regression incorporating Duckworth-Lewis resources, venue factors, and player form to identify wagering market inefficiencies. Sankaranarayanan et al. [14] introduced Auto-play, combining linear regression and nearest-neighbor simulation at 5-over intervals to forecast ODI run production and match outcomes. Asif and McHale [16] advanced in-play forecasting through a dynamic logistic regression model that continuously updated ODI win probabilities ball-by-ball. While these statistical models established strong baselines, few works extend live ball-by-ball forecasting to modern IT20 chases using gradient-boosted trees with strict match-grouped validation and domain monotone constraints.
+
+\subsection{Data Leakage, Explainable AI, and MLOps in Sports Analytics}
+A central methodological contribution of this paper is identifying and eliminating data leakage. Kaufman et al. [26] formalized leakage in data mining as the introduction of information about the prediction target that would not legitimately be available at inference time, categorizing both feature-level target leakage and improper train/test partitioning. More recently, Kapoor and Narayanan [27] documented how data leakage---including group non-independence and preprocessing leakage---drives widespread reproducibility failures across ML-based science, demonstrating that complex models often lose apparent advantages over simple baselines like Logistic Regression once leakage is removed. Our findings in both Part A (algebraic rate-feature leakage) and Part B (match-grouped splitting and Target Score memorization) directly mirror these principles.
+
+On the algorithmic and interpretability front, Breiman [22] established Random Forests through bootstrap aggregation and random feature subsampling, Friedman [23] formulated gradient boosting machines, and Chen and Guestrin [10] introduced XGBoost, a scalable tree-boosting system supporting regularization and monotone constraints. To interpret such ensemble models, Ribeiro et al. [25] proposed LIME for model-agnostic local surrogate explanations, while Lundberg and Lee [11] unified additive feature attribution under SHAP (SHapley Additive exPlanations). Lundberg et al. [24] subsequently introduced TreeExplainer (TreeSHAP), enabling exact, polynomial-time Shapley value computation for tree ensembles. Our system leverages XGBoost's native TreeSHAP implementation (\nolinkurl{pred_contribs=True}) to deliver real-time explanations without external runtime dependencies.
+
+Finally, deploying predictive models into reliable software requires MLOps discipline. Sculley et al. [28] highlighted the hidden technical debt of ML systems, noting that modeling code forms only a small fraction of production infrastructure compared to data validation, serving, and monitoring. Kreuzberger et al. [29] systematized MLOps principles---automated testing, artifact versioning, containerization, and CI/CD---to bridge exploratory research and production operations, while Merkel [30] popularized lightweight Linux containers (Docker) for reproducible, isolated environments. Unlike prior cricket studies that stop at offline notebooks or static BI files, our system operationalizes the full MLOps lifecycle.
+
+\subsection{Summary of Related Work}
+Table~\ref{tab:related-work} summarizes representative studies across cricket analytics, leakage auditing, explainable AI, and MLOps, highlighting the research gap addressed by our unified T20 Performance \& Win Predictor.
+
+\begin{table}[H]
+\centering
+\scriptsize
+\caption{Summary of Related Work Across Cricket Analytics, XAI, and MLOps}
+\label{tab:related-work}
+\begin{tabularx}{\textwidth}{@{}>{\raggedright\arraybackslash}p{2.3cm}>{\raggedright\arraybackslash}p{2.3cm}>{\raggedright\arraybackslash}p{2.7cm}>{\raggedright\arraybackslash}p{2.5cm}X@{}}
+\toprule
+\textbf{Author(s) \& Year} & \textbf{Domain / Task} & \textbf{Methodology / Models} & \textbf{Dataset / Scope} & \textbf{Key Findings / Limitations} \\
+\midrule
+Bailey \& Clarke (2006) [12] & In-play ODI win prediction & Multiple Linear Regression + D/L resources & 2,200+ ODI matches & Demonstrated live resource-based forecasting; linear assumptions. \\
+Kaluarachchi \& Varde (2010) [13] & Pre-match ODI outcome (CricAI) & Bayesian classifiers & Historical ODI matches & Modeled toss, venue, and home advantage; pre-match only. \\
+Sankaranarayanan et al. (2014) [14] & ODI simulation \& prediction & Linear Regression + k-NN (Auto-play) & 5-over interval ODI data & Simulated run production dynamically; limited to ODI format. \\
+Kampakis \& Thomas (2015) [15] & County T20 match outcome & NB, LR, RF, Gradient Boosted Trees & English County T20 (2009--2014) & 500+ hierarchical features; outperformed betting odds; no XAI. \\
+Asif \& McHale (2016) [16] & In-play ODI win probability & Dynamic Logistic Regression & Ball-by-ball ODI matches & Continuous live win probability; no tree-based nonlinearity or SHAP. \\
+Jhanwar \& Pudi (2016) [2] & ODI outcome via team composition & SVM, RF, LR, DT, k-NN & ESPNcricinfo (2010--2014) & k-NN achieved 70.05\% accuracy; static pre-match team modeling. \\
+Passi \& Pandey (2017) [6] & ODI player performance & NB, SVM, DT, Random Forest & ESPNcricinfo player tables & RF reached 90.74\% (runs) and 92.25\% (wickets); no leakage audit. \\
+Manivannan \& Kausik (2019) [3] & ODI match outcome via players & 4-layer Shallow CNN + encoding & 2,581 players, 474 ODIs & 70\% accuracy; opaque neural representation without explainability. \\
+Wickramasinghe (2020) [4] & ODI winner prediction & Na\"{i}ve Bayes + k-fold CV & ICC data (2018--2020), 14 features & 80.71\% accuracy; pre-match aggregate features only. \\
+Shakil et al. (2020) [7] & International match outcome & ZeroR, DT, RF, XGBoost & Cricsheet (2004--2018), 16 features & XGBoost achieved 85.48\% accuracy; no live in-play state. \\
+Hasanika et al. (2021) [8] & ODI winning team mining & LR, MLP, Gaussian NB, LDA & ESPNcricinfo (2015--2020) & LR \& MLP achieved 70\% accuracy; no containerization or API. \\
+Wickramasinghe (2022) [5] & Systematic review of ML in cricket & Literature survey (4 databases) & 59 studies (2001--2021) & Found only 3\% of cricket ML studies address team/player selection. \\
+Kapoor \& Narayanan (2023) [27] & ML reproducibility \& leakage & 8-type leakage taxonomy & Cross-disciplinary ML studies & Showed group/preprocessing leakage inflates complex models over LR. \\
+Thilakarathne (2024) [1] & T20I player performance \& GUI & PCA, Correlation, LR, RF, Power BI & Kaggle T20I (2005--2023) & RF RSE 0.9941 (bat) / 0.9098 (bowl); suffers rate-feature leakage. \\
+Proposed Work (2026) & T20 player + live chase + MLOps & XGBoost, Monotone Constraints, Native TreeSHAP, Docker, CI/CD & 155,453 IT20 balls (675 chases) [9] & Audits leakage; 0.9054 AUC live chase; full-stack Flask + Angular. \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\section{Background}
+This section provides the mathematical and algorithmic foundations for the predictive models, explainability engine, and evaluation metrics employed throughout this study.
+
+\subsection{Linear Regression and Logistic Regression}
+Linear Regression models a continuous target variable $y$ as a linear combination of input features $X = (X_1, X_2, \dots, X_n)$ plus an error term $\varepsilon$:
+\begin{equation}
+y = \beta_0 + \beta_1 X_1 + \beta_2 X_2 + \dots + \beta_n X_n + \varepsilon
+\end{equation}
+Parameters $\beta_0, \beta_1, \dots, \beta_n$ are estimated via Ordinary Least Squares (OLS) by minimizing the sum of squared residuals between observed and predicted values. In Part A of this study, Linear Regression serves as the interpretable linear baseline for predicting continuous batting Runs and bowling Runs Conceded, following Thilakarathne [1].
+
+For binary classification tasks---specifically predicting whether a chasing team wins ($y = 1$) or loses ($y = 0$) in Part B---Logistic Regression maps the linear predictor $z = \beta_0 + \beta^\top X$ through the logistic sigmoid function $\sigma(z)$ to produce calibrated probabilities in $(0, 1)$:
+\begin{equation}
+P(y = 1 \mid X) = \sigma(z) = \frac{1}{1 + e^{-z}}
+\end{equation}
+Model coefficients are learned by minimizing binary cross-entropy (log loss) with $L_2$ regularization. When paired with standardized features, Logistic Regression provides a strong, leakage-resistant linear benchmark for live win probability estimation [16, 27].
+
+\subsection{Random Forest}
+Random Forest [22] is an ensemble learning method that constructs a collection of $T$ decorrelated decision trees and aggregates their outputs. Each tree is trained on a bootstrap sample (sampling with replacement) of the training dataset, and at each internal node split, only a random subset of candidate features is evaluated. For regression tasks, the final prediction is the arithmetic mean across all trees:
+\begin{equation}
+\hat{y}_{\text{RF}}(X) = \frac{1}{T} \sum_{t=1}^{T} h_t(X)
+\end{equation}
+By combining bagging with random feature subsampling, Random Forest substantially reduces variance relative to single decision trees and captures nonlinear interactions without requiring feature scaling. In Part A, we benchmark Random Forest with $T = 200$ trees to replicate and extend [1].
+
+\subsection{eXtreme Gradient Boosting (XGBoost) and Monotone Constraints}
+Unlike Random Forest's parallel bagging, Gradient Boosted Decision Trees [23] build an additive ensemble sequentially, where each new tree $f_k(X)$ fits the negative gradient (pseudo-residuals) of the loss function from the preceding ensemble. XGBoost [10] improves upon standard gradient boosting by optimizing a second-order Taylor expansion of the objective function with explicit $L_1/L_2$ regularization on leaf weights $w_j$ and tree complexity:
+\begin{equation}
+\mathcal{L}^{(t)} \approx \sum_{i} \left[ g_i f_t(x_i) + \frac{1}{2} h_i f_t^2(x_i) \right] + \gamma T + \frac{1}{2} \lambda \sum_{j} w_j^2
+\end{equation}
+where $g_i$ and $h_i$ denote the first- and second-order gradients of the loss, $T$ is the number of leaves, and $\lambda$ controls $L_2$ leaf regularization. Crucially for live sports forecasting, XGBoost supports domain-informed monotone constraints. Assigning a constraint of $+1$ (non-decreasing) or $-1$ (non-increasing) to feature $j$ enforces that any candidate split on feature $j$ must satisfy the monotonicity inequality between left and right child leaf weights. This prevents spurious, data-sparse tree branches from violating physical cricket logic.
+
+\subsection{TreeSHAP Explainable AI}
+Complex tree ensembles achieve high predictive accuracy but lack intrinsic transparency. SHAP (SHapley Additive exPlanations) [11] grounds local feature attribution in cooperative game theory, decomposing any model prediction $f(x)$ into a baseline expected value $\phi_0$ plus additive feature contributions $\phi_i$:
+\begin{equation}
+f(x) = \phi_0 + \sum_{i=1}^{M} \phi_i
+\end{equation}
+TreeExplainer (TreeSHAP) [24] computes exact Shapley values for tree ensembles in polynomial time by exploiting the hierarchical tree structure rather than exponential coalition sampling. In XGBoost, TreeSHAP is built directly into the C++ booster core via \nolinkurl{pred_contribs=True}, enabling exact local and global explanations at production API latency.
+
+\subsection{Evaluation Metrics}
+\subsubsection{Regression Metrics: MSE and R-Squared (RSE)}
+For Part A player performance regression, we evaluate models using Mean Squared Error (MSE) and R-Squared Error (RSE, coefficient of determination), matching [1]:
+\begin{equation}
+\text{MSE} = \frac{1}{n} \sum_{i=1}^{n} (y_i - \hat{y}_i)^2, \qquad R^2 \text{ (RSE)} = 1 - \frac{\sum_{i=1}^{n} (y_i - \hat{y}_i)^2}{\sum_{i=1}^{n} (y_i - \bar{y})^2}
+\end{equation}
+Lower MSE indicates smaller average squared prediction errors, while RSE closer to $1.0$ indicates a higher proportion of target variance explained by the model.
+
+\subsubsection{Classification and Calibration Metrics: Accuracy, ROC AUC, Log Loss, and Brier Score}
+For Part B live chase win probability, accuracy alone is insufficient because downstream tactical decisions depend on well-calibrated probability estimates. We therefore evaluate four complementary metrics across unseen test matches: Classification Accuracy (at threshold $0.5$), Area Under the ROC Curve (ROC AUC, measuring ranking discrimination across all thresholds), Binary Log Loss (penalizing overconfident wrong probabilities), and Brier Score (mean squared error of predicted probabilities against binary outcomes $y_i \in \{0, 1\}$):
+\begin{equation}
+\text{Log Loss} = -\frac{1}{n} \sum_{i=1}^{n} \left[ y_i \log(p_i) + (1 - y_i)\log(1 - p_i) \right], \qquad \text{Brier Score} = \frac{1}{n} \sum_{i=1}^{n} (p_i - y_i)^2
+\end{equation}
+
+\section{Methodology}
+Our end-to-end pipeline bridges raw ball-by-ball cricket logs, leakage-audited machine learning models, native TreeSHAP explainability, and containerized full-stack deployment. Each stage is reproducibly implemented in \nolinkurl{notebooks/model_training.ipynb} and operationalized under \texttt{backend/} and \texttt{frontend/}.
+
+\subsection{Dataset Reconstruction and Schema}
+Unlike Thilakarathne [1], which consumed pre-aggregated summary tables, our pipeline starts from the raw Kaggle Ball-by-Ball IT20 dataset [9] (\nolinkurl{dataset/ball_by_ball_it20.csv}, spanning 2003--2023 with 34 feature columns). In \nolinkurl{notebooks/model_training.ipynb}, loading the dataset yields 155,454 raw delivery records (155,453 after deduplication and dropping rows missing Match ID, Batter, Bowler, or Runs From Ball, with missing Valid Ball flags imputed as 1). From these raw deliveries, we programmatically reconstruct both Part A player-innings tables and the Part B live chase dataset, as summarized in Table~\ref{tab:datasets}.
+
+\begin{table}[H]
+\centering
+\small
+\caption{Reconstructed Datasets and Feature Sets from Ball-by-Ball IT20 Data}
+\label{tab:datasets}
+\begin{tabularx}{\textwidth}{@{}>{\raggedright\arraybackslash}p{2.6cm}>{\raggedright\arraybackslash}p{2.2cm}>{\raggedright\arraybackslash}p{2.5cm}>{\raggedright\arraybackslash}p{3.6cm}X@{}}
+\toprule
+\textbf{Dataset / Task} & \textbf{Records} & \textbf{Granularity} & \textbf{Input Predictors} & \textbf{Target Variable} \\
+\midrule
+Part A: Batting & 10,731 & Batter per innings & Balls, Fours, Sixes, Strike Rate & Runs (continuous) \\
+Part A: Bowling & 8,044 & Bowler per innings & Fours, Sixers, Balls, Economy & Conceded (continuous) \\
+Part B: Live Chase & 72,377 (675 matches) & Legal/live 2nd-inn. ball & Runs Needed, Balls Remaining, Wickets In Hand, CRR, RRR & Chased Successfully (0/1) \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\subsection{Part A: Baseline Replication and Target Leakage Audit}
+\subsubsection{Batting Performance Modeling}
+To reconstruct batting innings, deliveries are grouped by \texttt{(Match ID, Innings, Batter)}, aggregating total Balls faced (valid deliveries), Fours, Sixes, Runs scored, and derived Strike Rate. Numeric columns undergo mean imputation and categorical columns (Team, Opposition, Wicket Type) undergo \texttt{LabelEncoder} transformation, matching [1]. The 10,731 batting records are split 80/20 (\nolinkurl{random_state=42}). Alongside Linear Regression and Random Forest (\nolinkurl{n_estimators=200}), we introduce XGBoost [10] via \texttt{XGBRegressor} (\nolinkurl{n_estimators=300}, \nolinkurl{learning_rate=0.05}, \nolinkurl{max_depth=4}, \nolinkurl{random_state=42}).
+
+\subsubsection{Bowling Performance Modeling}
+Bowling spells are reconstructed by grouping deliveries by \texttt{(Match ID, Innings, Bowler)}, computing Balls bowled, Fours conceded, Sixers conceded, total Runs Conceded, and Economy rate. Following identical preprocessing and 80/20 splitting over the 8,044 bowling records, Linear Regression, Random Forest (\nolinkurl{n_estimators=200}), and \texttt{XGBRegressor} (\nolinkurl{n_estimators=300}, \nolinkurl{learning_rate=0.05}, \nolinkurl{max_depth=4}, \nolinkurl{random_state=42}) are trained and evaluated using RSE and MSE.
+
+\subsubsection{Target Leakage Audit}
+During replication of [1], we observed that Strike Rate is defined as $(\text{Runs} / \text{Balls}) \times 100$ and Economy is defined as $\text{Conceded} / (\text{Balls} / 6)$. Consequently, both predictors algebraically contain the target variable. When paired with Balls, a tree ensemble can trivially invert the formula to recover Runs or Conceded, producing R-squared (RSE) values near 0.999. While we retain these exact feature sets in Part A for faithful benchmarking against [1] and serve XGBoost versions in the web app for completeness, we explicitly document this limitation [26, 27] and design Part B to eliminate target leakage entirely.
+
+\subsection{Part B: Leakage-Free Live Chase Win Probability}
+Part B addresses the real-time broadcast question: given a second-innings chase target and the current match state (score, wickets lost, balls bowled), what is the chasing team's probability of winning? We filter the raw ball-by-ball data to second-innings deliveries from full 20-over chases (max Balls Remaining $\ge 119$) where the match is still live ($\text{Target Score} - \text{Innings Runs} > 0$, $\text{Balls Remaining} > 0$, and $\text{Innings Wickets} < 10$). This yields 72,377 ball states across 675 matches, with a balanced overall chase win rate of 50.7\%. Three novel methodological safeguards distinguish our Part B formulation from naive ball-by-ball classifiers:
+
+\subsubsection{Match-Grouped Splitting}
+Deliveries within the same match are highly autocorrelated. A standard row-level random split leaks match-specific outcomes between train and test sets [27]. We enforce \nolinkurl{GroupShuffleSplit(n_splits=1, test_size=0.2, random_state=42)} grouped by Match ID, yielding 540 training matches (57,944 rows) and 135 unseen test matches (14,433 rows) with 0 shared matches.
+
+\subsubsection{Exclusion of Constant Match Identifiers}
+In our initial prototype, including Target Score directly as a feature caused tree splits to memorize specific target values as pseudo match-IDs---resulting in severe overfitting ($\sim 57\%$ accuracy on unseen matches). Removing Target Score and instead representing the chase dynamically via $\text{Runs Needed} = \text{Target Score} - \text{Innings Runs}$ eliminated memorization while preserving all actionable target information.
+
+\subsubsection{Monotone-Constrained XGBoost Classifier}
+We train \texttt{XGBClassifier} [10] with shallow trees (\nolinkurl{max_depth=3}), large minimum leaf weight (\nolinkurl{min_child_weight=50}), subsampling (\nolinkurl{subsample=0.8}, \nolinkurl{colsample_bytree=0.8}), $L_2$ regularization (\nolinkurl{reg_lambda=5}), and explicit domain monotone constraints \nolinkurl{monotone_constraints=(-1, 0, 1, 0, -1)} aligned to [Runs Needed, Balls Remaining, Wickets In Hand, Current Run Rate, Required Run Rate]. Physically, needing more runs or facing a higher required run rate can never increase win probability ($-1$), whereas holding more wickets in hand can never decrease it ($+1$).
+
+\subsection{Native TreeSHAP Attribution and Probability Rescaling}
+To provide per-prediction explanations grounded in Shapley values [11, 24] without bundling heavy runtime dependencies (such as the \texttt{shap} Python package) inside the production Docker container, our Flask API invokes XGBoost's built-in TreeSHAP implementation via \nolinkurl{booster.predict(xgb.DMatrix(frame), pred_contribs=True)}. For regression models (batting and bowling), raw SHAP values and the bias term are already in target units (runs). For the binary win classifier, raw SHAP values $\phi_i$ and bias $b$ live in log-odds space, satisfying $p = \sigma(b + \sum \phi_i)$. To make explanations intuitive for end users, we rescale each log-odds contribution into additive win-probability percentage points:
+
+\begin{lstlisting}[language=Python]
+base = sigmoid(bias) * 100                  # Average chase win chance (45.2%)
+p    = sigmoid(bias + sum(values)) * 100    # Predicted win probability (%)
+scale = (p/100 - base/100) / sum(values)    # Proportional log-odds -> probability factor
+point_contribution[i] = values[i] * scale * 100
+\end{lstlisting}
+
+By construction, $\text{base} + \sum \text{point\_contribution}$ equals $p$ exactly (within floating-point rounding), and we verify in both the notebook (\texttt{assert np.allclose(..., atol=1e-4)}) and automated pytest suite (\texttt{abs(total - prediction) < 0.5}) that native \nolinkurl{pred_contribs} matches \nolinkurl{shap.TreeExplainer} [11].
+
+\subsection{System Architecture and GUI Implementation}
+To bridge offline experimentation and interactive usability, the trained XGBoost models are exported as compact JSON artifacts---\nolinkurl{batting_model.json} (548 KB), \nolinkurl{bowling_model.json} (558 KB), and \nolinkurl{win_model.json} (216 KB)---and versioned directly under \nolinkurl{backend/models/}. Figure~\ref{fig:arch} illustrates the end-to-end three-zone architecture linking offline training, the Flask + native SHAP API, and the Angular 22 Single-Page Application.
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.95\textwidth]{figure1.png}
+\caption{End-to-end system architecture linking offline notebook training, versioned JSON models, Flask + native SHAP API, and Angular 22 SPA.}
+\label{fig:arch}
+\end{figure}
+
+\subsubsection{Flask REST API and Input Validation}
+The backend (\nolinkurl{backend/app.py}) is a lightweight Flask 3.1+ service exposing \texttt{GET /health} and \texttt{POST /predict/<kind>} for $\text{kind} \in \{\text{batting}, \text{bowling}, \text{win}\}$. All feature orderings and numeric bounds are centralized in \nolinkurl{backend/constants.py} (\texttt{SPECS} and \nolinkurl{MODEL_RANGES}). Incoming JSON payloads undergo strict schema verification: missing keys, unexpected extra keys, booleans, non-numeric types, out-of-range values, or impossible chase states ($\text{score} \ge \text{target}$) return HTTP 400 with descriptive JSON errors, while unknown model names return HTTP 404. For win predictions, \nolinkurl{chase_features()} replicates the notebook's \nolinkurl{make_features()} logic identically, ensuring zero training-serving skew.
+
+\subsubsection{Angular 22 Frontend and Reverse Proxy}
+The frontend is built with Angular 22, TypeScript 6, and signal-based reactive state management (\nolinkurl{frontend/src/app/app.ts}). Users switch between three tabs---Chase Win Probability, Batting Performance, and Bowling Spell---with client-side range hints mirrored in \nolinkurl{frontend/src/app/constants.ts} and one-click sample data loading. Each prediction renders the predicted metric alongside a ``Why this prediction?'' card displaying color-coded SHAP bars (green for positive impact, red for negative impact). During local development, Angular forwards \texttt{/api/*} requests to \nolinkurl{http://127.0.0.1:5000} via \nolinkurl{proxy.conf.json}; inside Docker Compose, \nolinkurl{proxy.conf.docker.json} routes \texttt{/api/*} to \nolinkurl{http://backend:5000} over Compose's internal DNS network.
+
+\subsection{DevOps, Containerization, and CI/CD Pipeline}
+A core objective of this project is demonstrating production-grade DevOps practices for ML-backed web applications [28, 29]. We implement multi-container orchestration with Docker Compose and three automated GitHub Actions workflows.
+
+\subsubsection{Docker Containerization and Compose Orchestration}
+The backend container (\nolinkurl{backend/Dockerfile}) uses \nolinkurl{python:3.14-slim}, installs \texttt{libgomp1} (required by XGBoost's OpenMP runtime), installs Python dependencies from \nolinkurl{requirements.txt}, and copies only runtime files (\texttt{app.py}, \nolinkurl{constants.py}, \texttt{models/}) while excluding tests and local virtual environments via \nolinkurl{.dockerignore}. The frontend container (\nolinkurl{frontend/Dockerfile}) uses \texttt{node:24-slim} with \texttt{pnpm@11}, leverages BuildKit cache mounts (\nolinkurl{--mount=type=cache}) and \nolinkurl{--frozen-lockfile} for deterministic installs, and serves Angular on port 4200 using \nolinkurl{proxy.conf.docker.json}. Both services are wired together in \nolinkurl{compose.yaml} (\texttt{t20-backend} on 5000:5000 and \texttt{t20-frontend} on 4200:4200 with \texttt{depends\_on: backend}).
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.95\textwidth]{figure2.png}
+\caption{Docker Compose multi-container orchestration running t20-backend (port 5000) and t20-frontend (port 4200).}
+\label{fig:compose}
+\end{figure}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.95\textwidth]{figure3.png}
+\caption{Built Docker images for Flask backend and Angular frontend showing compact image footprints.}
+\label{fig:images}
+\end{figure}
+
+\subsubsection{Automated Testing and GitHub Actions CI/CD}
+Backend correctness is guarded by an 8-test pytest suite (\nolinkurl{backend/tests/test_api.py}) executed against the real versioned XGBoost JSON models: \nolinkurl{test_health}, \nolinkurl{test_batting_prediction}, \nolinkurl{test_bowling_prediction}, \nolinkurl{test_missing_field_returns_400}, \nolinkurl{test_out_of_range_returns_400}, \nolinkurl{test_unknown_model_returns_404}, \nolinkurl{test_win_prediction_and_explanation} (verifying \texttt{unit=='\%'} and $\text{base} + \sum\text{contributions}$ within 0.5 of prediction), and \nolinkurl{test_win_score_at_target_returns_400}. Figure~\ref{fig:cicd} and Table~\ref{tab:workflows} summarize the three GitHub Actions workflows.
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.95\textwidth]{figure4.png}
+\caption{Automated DevOps CI/CD pipeline across ci.yml, docker-build.yml, and deploy.yml.}
+\label{fig:cicd}
+\end{figure}
+
+\begin{table}[H]
+\centering
+\small
+\caption{Automated GitHub Actions CI/CD Workflows and Responsibilities}
+\label{tab:workflows}
+\begin{tabularx}{\textwidth}{@{}>{\raggedright\arraybackslash}p{3.6cm}>{\raggedright\arraybackslash}p{2.7cm}>{\raggedright\arraybackslash}p{3.0cm}X@{}}
+\toprule
+\textbf{Workflow File} & \textbf{Trigger Event} & \textbf{Runner \& Stack} & \textbf{Key Verification / Deployment Steps} \\
+\midrule
+\nolinkurl{.github/workflows/ci.yml} & push / PR to \texttt{main}, manual & \texttt{ubuntu-latest}; Python 3.14, Node 24, pnpm 11 & \texttt{compileall} syntax check, 8 pytest API tests, frozen-lockfile pnpm install \& Angular build \\
+\nolinkurl{.github/workflows/docker-build.yml} & push / PR to \texttt{main} & \texttt{ubuntu-latest}; Docker Compose & Executes \texttt{docker compose build} to verify clean-checkout image builds for Flask and Angular \\
+\nolinkurl{.github/workflows/deploy.yml} & \nolinkurl{workflow_run} (CI == success) & \texttt{ubuntu-latest}; GitHub Pages & Production Angular build (\nolinkurl{--base-href /t20-predictor/}) and artifact deployment to GitHub Pages \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.95\textwidth]{figure5.png}
+\caption{Automated pytest API test suite execution passing all 8 verification tests.}
+\label{fig:pytest}
+\end{figure}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.95\textwidth]{figure6.png}
+\caption{GitHub Actions CI/CD workflow runs passing across ci.yml, docker-build.yml, and deploy.yml.}
+\label{fig:gha}
+\end{figure}
+
+\subsection{Cloud Deployment on AWS EC2 and Ansible Configuration Management}
+To transition the containerized platform from local execution to live public availability, we provision an Ubuntu cloud virtual machine on Amazon Web Services (AWS EC2) with key-pair authentication and install Docker Engine alongside the Docker Compose plugin. Network access is governed by a strict AWS Security Group permitting only essential inbound administrative and application traffic, while keeping internal container-to-container communication isolated on the private Docker bridge network. The complete application stack (\texttt{t20-backend} and \texttt{t20-frontend}) is deployed on the cloud host via Docker Compose, enabling public internet access to both the Angular web interface and the underlying Flask inference API without exposing sensitive host credentials or internal network topology.
+
+To standardize runtime diagnostics across heterogeneous container base images (\nolinkurl{python:3.14-slim} for the backend and \texttt{node:24-slim} for the frontend), we configure Ansible on the EC2 host as the control node. Rather than embedding an SSH daemon inside application containers, the Ansible inventory (\nolinkurl{ansible/inventory.ini}) targets both running containers directly through the \nolinkurl{community.docker.docker} connection plugin. An idempotent playbook (\nolinkurl{ansible/install_monitoring.yml}) first ensures a Python 3 interpreter is present inside minimal container images, gathers host facts, and installs standardized monitoring and diagnostic packages (\texttt{htop}, \texttt{curl}, and \texttt{net-tools}) via \nolinkurl{ansible.builtin.apt}, followed by automated executable verification across every container in a single execution.
+
+\section{Results}
+
+\subsection{Part A: Player Performance Results}
+Table~\ref{tab:parta} presents the complete train and test metrics across Linear Regression, Random Forest, and XGBoost for Part A. On batting, Random Forest achieves the highest test RSE (0.9993, MSE 0.2502), closely followed by XGBoost (RSE 0.9991, MSE 0.3212), while Linear Regression trails at RSE 0.9753 (MSE 9.1075). On bowling, XGBoost achieves the best test performance overall with RSE 0.9990 and MSE 0.1133, outperforming Random Forest (RSE 0.9982, MSE 0.2085) and Linear Regression (RSE 0.9214, MSE 9.2116).
+
+\begin{table}[H]
+\centering
+\small
+\caption{Part A Player Performance Results (Train and Test Splits)}
+\label{tab:parta}
+\begin{tabular}{@{}llcccc@{}}
+\toprule
+\textbf{Section} & \textbf{Algorithm} & \textbf{RSE (Train)} & \textbf{MSE (Train)} & \textbf{RSE (Test)} & \textbf{MSE (Test)} \\
+\midrule
+Batting & Linear Regression & 0.9732 & 9.4753 & 0.9753 & 9.1075 \\
+Batting & Random Forest & 0.9999 & 0.0504 & 0.9993 & 0.2502 \\
+Batting & XGBoost (Ours) & 0.9994 & 0.1967 & 0.9991 & 0.3212 \\
+Bowling & Linear Regression & 0.9130 & 9.6535 & 0.9214 & 9.2116 \\
+Bowling & Random Forest & 0.9997 & 0.0294 & 0.9982 & 0.2085 \\
+Bowling & XGBoost (Ours) & 0.9992 & 0.0843 & 0.9990 & 0.1133 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Part B: Live Chase Win Probability Results and Integrity Checks}
+Table~\ref{tab:partb} reports the evaluation of our monotone XGBoost win probability model against a standardized Logistic Regression baseline on the 135 unseen test matches. Both models achieve virtually identical generalization ($\sim 81.1\%$ accuracy, $\sim 0.906$ ROC AUC, $\sim 0.41$ log loss, and $\sim 0.13$ Brier score). Crucially, the small gap between train log loss (0.3502) and test log loss (0.4103) confirms that removing Target Score and applying monotone regularization eliminated match memorization. We select XGBoost for production because it captures nonlinear interactions (e.g., death-over wicket collapses) and computes exact TreeSHAP explanations natively.
+
+\begin{table}[H]
+\centering
+\footnotesize
+\setlength{\tabcolsep}{4pt}
+\caption{Part B Live Chase Win Probability Evaluation on 135 Unseen Test Matches}
+\label{tab:partb}
+\begin{tabularx}{\textwidth}{@{}>{\raggedright\arraybackslash}X*{5}{>{\centering\arraybackslash}p{1.75cm}}@{}}
+\toprule
+\textbf{Model} & \textbf{Test Accuracy} & \textbf{ROC AUC} & \textbf{Test Log Loss} & \textbf{Brier Score} & \textbf{Train Log Loss} \\
+\midrule
+Logistic Regression (Baseline) & 0.8110 & 0.9067 & 0.4078 & 0.1299 & 0.3698 \\
+XGBoost (Monotone, Depth 3) & 0.8108 & 0.9054 & 0.4103 & 0.1315 & 0.3502 \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+Diagnostic validation in Section 10b of the notebook further confirms data integrity: (1) \texttt{Chased Successfully} agrees with $\text{Innings Runs} \ge \text{Target Score}$ and $\text{Winner} == \text{Bat Second}$ on 100\% of chases (1.000); (2) \texttt{Runs to Get} equals $\text{Target Score} - \text{Innings Runs}$ with zero error across 73,078 rows; (3) 5-fold \texttt{GroupKFold} cross-validation yields consistent log loss scores of $[0.367, 0.378, 0.430, 0.421, 0.315]$; and (4) single-feature ROC AUCs confirm strong individual signal (Required Run Rate: 0.125 inverse, Wickets In Hand: 0.696, Current Run Rate: 0.626). Figure~\ref{fig:trajectory} illustrates the model's live trajectory across an unseen test match (Scotland chasing 190 against Pakistan), showing realistic probability drops at each wicket marker.
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.95\textwidth]{figure7.png}
+\caption{Live second-innings chase win probability trajectory for an unseen test match (Scotland chasing 190 vs. Pakistan), with wickets marked.}
+\label{fig:trajectory}
+\end{figure}
+
+\subsection{Global and Local SHAP Explainability}
+Figure~\ref{fig:shap-bar} and Figure~\ref{fig:shap-beeswarm} present global TreeSHAP explanations across 2,000 sampled test-set deliveries. Required Run Rate exhibits the highest mean absolute SHAP impact ($\sim 1.35$ log-odds), followed by Wickets In Hand ($\sim 0.95$) and Runs Needed ($\sim 0.72$). The beeswarm plot (Figure~\ref{fig:shap-beeswarm}) verifies that our monotone constraints behave as intended: high Required Run Rate (red) strictly pushes win probability downward, while high Wickets In Hand (red) strictly pushes it upward.
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.9\textwidth]{figure8.png}
+\caption{Global SHAP feature importance (mean $|\text{SHAP value}|$) for the live chase win probability model.}
+\label{fig:shap-bar}
+\end{figure}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.9\textwidth]{figure9.png}
+\caption{SHAP beeswarm summary plot illustrating directional feature impacts across 2,000 unseen match states.}
+\label{fig:shap-beeswarm}
+\end{figure}
+
+For local interpretability, Table~\ref{tab:local-shap} details three concrete match scenarios evaluated in the notebook (baseline average = 45.2\%), demonstrating how additive percentage-point contributions transparently explain each prediction.
+
+\begin{table}[H]
+\centering
+\small
+\caption{Local SHAP Probability-Point Explanations Across Three Chase Scenarios (Base = 45.2\%)}
+\label{tab:local-shap}
+\begin{tabularx}{\textwidth}{@{}>{\raggedright\arraybackslash}p{3.2cm}>{\raggedright\arraybackslash}p{2.0cm}>{\raggedright\arraybackslash}p{4.8cm}X@{}}
+\toprule
+\textbf{Match Scenario} & \textbf{Predicted Win \%} & \textbf{Top Positive Drivers (pts)} & \textbf{Top Negative Drivers (pts)} \\
+\midrule
+Target 180: 95/2 @ 11.0 ov & 51.1\% & Balls Rem. (+7.0), Wickets (+6.9), CRR (+3.0), Runs Needed (+1.6) & Required RR 9.44 (-12.5) \\
+Target 180: 95/6 @ 15.0 ov & 0.3\% & Balls Rem. (+2.1), CRR (+0.4) & Required RR 17.0 (-27.7), Wickets (-17.6), Runs (-2.1) \\
+Target 150: 140/7 @ 18.0 ov & 76.5\% & Runs Needed 10 (+47.8), RRR 5.0 (+41.8), Balls Rem. (+10.0) & Wickets In Hand 3 (-68.1), CRR (-0.1) \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\subsection{Interactive Web Application and Deployment Verification}
+Figures~\ref{fig:ui-win}--\ref{fig:ui-mobile} showcase the live Angular 22 desktop and mobile responsive interfaces connected to the Flask + native TreeSHAP backend. In addition, Figure~\ref{fig:api-json} shows the live Flask REST API JSON response verification.
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.92\textwidth]{figure10.png}
+\caption{Angular 22 UI displaying Chase Win Probability (71.6\% vs. 28.4\%) and the `Why this prediction?' SHAP attribution card.}
+\label{fig:ui-win}
+\end{figure}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.92\textwidth]{figure11.png}
+\caption{Angular 22 UI displaying Batting Performance prediction (12 runs) and per-feature SHAP contributions.}
+\label{fig:ui-batting}
+\end{figure}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.5\textwidth]{figure12.png}
+\caption{Responsive mobile layout of the T20 Performance \& Win Predictor.}
+\label{fig:ui-mobile}
+\end{figure}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.92\textwidth]{figure13.png}
+\caption{Flask REST API \nolinkurl{/predict/win} JSON response showing predicted win probability and rescaled SHAP contributions.}
+\label{fig:api-json}
+\end{figure}
+
+\subsection{AWS EC2 Deployment and Ansible Idempotency Verification}
+Figures~\ref{fig:ec2-instance}--\ref{fig:ec2-live} confirm the live cloud deployment on AWS EC2, demonstrating the running Ubuntu instance, active Docker Compose container orchestration, and public web interface serving live predictions. Figures~\ref{fig:ansible-install} and \ref{fig:ansible-idempotent} verify Ansible configuration management across both running containers: the initial execution bootstraps Python 3 in the frontend container and installs and verifies \texttt{htop}, \texttt{curl}, and \texttt{netstat} across both containers, while the second execution completes with \texttt{changed=0} across all hosts, confirming full playbook idempotency.
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.92\textwidth]{aws-ec2-instance.png}
+\caption{Provisioned Ubuntu AWS EC2 instance running in the cloud console (network identifiers redacted).}
+\label{fig:ec2-instance}
+\end{figure}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.92\textwidth]{ec2-docker-compose.png}
+\caption{Docker Compose container stack (\texttt{t20-backend} and \texttt{t20-frontend}) running on the AWS EC2 host.}
+\label{fig:ec2-compose}
+\end{figure}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.92\textwidth]{aws-live-app.png}
+\caption{Live Angular and Flask application publicly verified on AWS EC2.}
+\label{fig:ec2-live}
+\end{figure}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.92\textwidth]{ansible-install.png}
+\caption{Initial Ansible playbook execution installing and verifying monitoring tools across \texttt{t20-backend} and \texttt{t20-frontend}.}
+\label{fig:ansible-install}
+\end{figure}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.92\textwidth]{ansible-idempotent.png}
+\caption{Second Ansible playbook execution confirming idempotency (\texttt{changed=0} across all running containers).}
+\label{fig:ansible-idempotent}
+\end{figure}
+
+\section{Comparison and Discussion}
+
+\subsection{Comparison with Baseline Study (Thilakarathne, 2024)}
+Table~\ref{tab:comparison} and Figure~\ref{fig:comparison} compare our replicated models against Table 4 of Thilakarathne [1]. Our reconstructed ball-by-ball pipeline consistently improves test RSE across all four baseline configurations ($+0.0202$ for Batting LR, $+0.0052$ for Batting RF, $+0.0316$ for Bowling LR, and $+0.0884$ for Bowling RF) and reduces Random Forest test MSE by 1.2564 (batting) and 4.9393 (bowling). Differences are expected because [1] used pre-aggregated tables whereas we aggregate directly from raw deliveries.
+
+\begin{table}[H]
+\centering
+\footnotesize
+\setlength{\tabcolsep}{4pt}
+\caption{Comparison Against Baseline Paper (Thilakarathne, 2024, Table 4 --- Test Set)}
+\label{tab:comparison}
+\begin{tabular}{@{}llcccccc@{}}
+\toprule
+\textbf{Section} & \textbf{Algorithm} & \textbf{Paper RSE} & \textbf{Our RSE} & \textbf{Diff RSE} & \textbf{Paper MSE} & \textbf{Our MSE} & \textbf{Diff MSE} \\
+\midrule
+Batting & Linear Regression & 0.9551 & 0.9753 & +0.0202 & 6.6149 & 9.1075 & +2.4926 \\
+Batting & Random Forest & 0.9941 & 0.9993 & +0.0052 & 1.5066 & 0.2502 & -1.2564 \\
+Bowling & Linear Regression & 0.8898 & 0.9214 & +0.0316 & 9.8721 & 9.2116 & -0.6605 \\
+Bowling & Random Forest & 0.9098 & 0.9982 & +0.0884 & 5.1478 & 0.2085 & -4.9393 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.95\textwidth]{figure14.png}
+\caption{Comparison of Test R-Squared (left) and Test MSE (right) between Thilakarathne [1] and our ball-by-ball replication plus XGBoost.}
+\label{fig:comparison}
+\end{figure}
+
+\subsection{Model-to-Model Comparison and Methodological Insights}
+Across both Part A and Part B, comparing linear models against tree ensembles yields two important methodological insights. First, in Part A, Random Forest and XGBoost both achieve near-perfect R-squared ($> 0.998$) and sub-unit MSE, whereas Linear Regression lags behind ($\text{MSE} > 9.1$). However, as our leakage audit demonstrated, this near-perfect fit is largely an artifact of Strike Rate and Economy encoding the target variables---confirming Kapoor and Narayanan's [27] warning that high ensemble scores must be scrutinized for upstream feature leakage.
+
+Second, in our leakage-free Part B chase formulation, monotone-constrained XGBoost (0.8108 accuracy, 0.9054 ROC AUC, 0.4103 log loss) and standardized Logistic Regression (0.8110 accuracy, 0.9067 ROC AUC, 0.4078 log loss) perform nearly identically on aggregate metrics. This parity confirms that once match-level memorization (Target Score) and row-level leakage are eliminated, the underlying live chase signal is well-captured by regularized models, while XGBoost retains the decisive practical advantage of modeling nonlinear death-over wicket collapses and providing exact, zero-dependency TreeSHAP attributions.
+
+\section{Limitations and Future Work}
+Several boundaries define the current scope of this system and motivate future enhancements:
+\begin{enumerate}
+    \item \textbf{Part A Feature Leakage:} As documented in Section 4.2.3, Strike Rate and Economy embed the regression targets. Future iterations should replace these with pre-match rolling player form, opposition Elo ratings, and venue-specific historical averages.
+    \item \textbf{20-Over Chase Assumption:} The Part B win probability model assumes standard 120-ball chases and does not adjust for Duckworth-Lewis-Stern (DLS) rain-shortened innings [17, 18] or pitch/weather metadata.
+    \item \textbf{Development Server vs. Production WSGI/Reverse Proxy:} While the containerized stack runs publicly on AWS EC2, replacing the Angular development server with a multi-stage Nginx build and serving Flask behind Gunicorn would further harden production throughput.
+    \item \textbf{Live Ball-by-Ball Streaming Integration:} Future work can connect the \nolinkurl{/predict/win} endpoint to live cricket telemetry feeds (e.g., WebSocket ball-by-ball updates) to render real-time win probability timelines during active broadcasts.
+\end{enumerate}
+
+\section{Conclusion}
+This paper presented an end-to-end, explainable machine learning and DevOps solution for T20 international cricket analytics. By auditing and extending Thilakarathne [1] from raw ball-by-ball records (155,453 valid deliveries), we demonstrated how XGBoost achieves state-of-the-art fit on player performance while uncovering algebraic target leakage in existing feature sets. To deliver genuine predictive value, we engineered a leakage-free live chase win probability model over 72,377 deliveries across 675 matches using match-grouped splitting, target-ID removal, and monotone-constrained XGBoost (0.8108 accuracy, 0.9054 ROC AUC, 0.4103 log loss on 135 unseen test matches) paired with zero-dependency native TreeSHAP explanations rescaled into additive percentage points.
+
+Finally, by containerizing the Flask 3.1+ API and Angular 22 frontend with Docker Compose, automating an 8-test pytest suite and multi-container CI/CD via GitHub Actions, deploying publicly on AWS EC2, and standardizing container diagnostics via an idempotent Ansible playbook, we transformed an exploratory research notebook into a reproducible, verifiable, and cloud-ready software system.
+
+\section*{References}
+\addcontentsline{toc}{section}{References}
+\begin{enumerate}[label={[\arabic*]}, leftmargin=*, itemsep=3pt]
+    \item J. K. P. M. Thilakarathne, ``Predicting players' performance in T20 cricket matches using Machine Learning approaches,'' Dept. of Computer Science, Univ. of Jaffna, Project Report CSC406M6, Dec. 2024.
+    \item M. G. Jhanwar and V. Pudi, ``Predicting the outcome of ODI cricket matches: A team composition based approach,'' in \textit{Proc. MLSA@PKDD/ECML}, vol. 78, 2016.
+    \item S. Manivannan and M. Kausik, ``Convolutional neural network and feature encoding for predicting the outcome of cricket matches,'' in \textit{Proc. 14th IEEE Int. Conf. Industrial and Information Systems (ICIIS)}, 2019, pp. 344--349.
+    \item I. Wickramasinghe, ``Naive Bayes approach to predict the winner of an ODI cricket game,'' \textit{Journal of Sports Analytics}, vol. 6, no. 2, pp. 75--84, 2020.
+    \item I. Wickramasinghe, ``Applications of machine learning in cricket: A systematic review,'' \textit{Machine Learning with Applications}, vol. 10, p. 100435, 2022.
+    \item K. Passi and N. Pandey, ``Predicting players' performance in one day international cricket matches using machine learning,'' \textit{Computer Science \& Information Technology (CS \& IT)}, pp. 111--126, 2017.
+    \item F. A. Shakil, A. H. Abdullah, S. Momen, and N. Mohammed, ``Predicting the result of a cricket match by applying data mining techniques,'' in \textit{Software Engineering Perspectives in Intelligent Systems}, Springer, 2020, pp. 758--770.
+    \item D. Hasanika, R. Dilhara, D. Liyanage, A. Bandaranayake, and S. Deegalla, ``Data mining system for predicting a winning cricket team,'' in \textit{Proc. 16th IEEE Int. Conf. Industrial and Information Systems (ICIIS)}, 2021, pp. 92--97.
+    \item J. Welsh, ``Ball by Ball IT20 Cricket Data (2003 to 2023),'' Kaggle Dataset, 2023. [Online]. Available: \url{https://www.kaggle.com/datasets/jamiewelsh2/ball-by-ball-it20}.
+    \item T. Chen and C. Guestrin, ``XGBoost: A scalable tree boosting system,'' in \textit{Proc. 22nd ACM SIGKDD Int. Conf. Knowledge Discovery and Data Mining}, 2016, pp. 785--794.
+    \item S. M. Lundberg and S.-I. Lee, ``A unified approach to interpreting model predictions,'' in \textit{Advances in Neural Information Processing Systems (NeurIPS)}, vol. 30, 2017.
+    \item M. Bailey and S. R. Clarke, ``Predicting the match outcome in one day international cricket matches, while the game is in progress,'' \textit{Journal of Sports Science \& Medicine}, vol. 5, no. 4, pp. 480--487, 2006.
+    \item A. C. Kaluarachchi and A. S. Varde, ``CricAI: A classification based tool to predict the outcome in ODI cricket,'' in \textit{Proc. 5th Int. Conf. Information and Automation for Sustainability (ICIAfS)}, 2010, pp. 250--255.
+    \item V. V. Sankaranarayanan, J. Sattar, and L. V. S. Lakshmanan, ``Auto-play: A data mining approach to ODI cricket simulation and prediction,'' in \textit{Proc. SIAM Int. Conf. Data Mining (SDM)}, 2014, pp. 1064--1072.
+    \item S. Kampakis and W. Thomas, ``Using machine learning to predict the outcome of English County Twenty Over cricket matches,'' \textit{arXiv preprint arXiv:1511.05837}, 2015.
+    \item M. Asif and I. G. McHale, ``In-play forecasting of win probability in One-Day International cricket: A dynamic logistic regression model,'' \textit{International Journal of Forecasting}, vol. 32, no. 1, pp. 34--43, 2016.
+    \item F. C. Duckworth and A. J. Lewis, ``A fair method for resetting the target in interrupted one-day cricket matches,'' \textit{Journal of the Operational Research Society}, vol. 49, no. 3, pp. 220--227, 1998.
+    \item S. E. Stern, ``The Duckworth-Lewis-Stern method: Extending the Duckworth-Lewis methodology to deal with modern scoring rates,'' \textit{Journal of the Operational Research Society}, vol. 67, no. 12, pp. 1469--1480, 2016.
+    \item J. Davis, H. Perera, and T. B. Swartz, ``Player evaluation in Twenty20 cricket,'' \textit{Journal of Sports Analytics}, vol. 1, no. 1, pp. 19--31, 2015.
+    \item H. H. Lemmer, ``Team selection after a short cricket series,'' \textit{European Journal of Sport Science}, vol. 13, no. 2, pp. 200--206, 2013.
+    \item S. Akhtar, P. Scarf, and Z. Rasool, ``Rating players in test match cricket,'' \textit{Journal of the Operational Research Society}, vol. 66, no. 4, pp. 684--695, 2015.
+    \item L. Breiman, ``Random forests,'' \textit{Machine Learning}, vol. 45, no. 1, pp. 5--32, 2001.
+    \item J. H. Friedman, ``Greedy function approximation: A gradient boosting machine,'' \textit{Annals of Statistics}, vol. 29, no. 5, pp. 1189--1232, 2001.
+    \item S. M. Lundberg, G. Erion, H. Chen, A. DeGrave, J. M. Prutkin, B. Nair, R. Katz, J. Himmelfarb, N. Bansal, and S.-I. Lee, ``From local explanations to global understanding with explainable AI for trees,'' \textit{Nature Machine Intelligence}, vol. 2, no. 1, pp. 56--67, 2020.
+    \item M. T. Ribeiro, S. Singh, and C. Guestrin, ``'Why should I trust you?': Explaining the predictions of any classifier,'' in \textit{Proc. 22nd ACM SIGKDD Int. Conf. Knowledge Discovery and Data Mining}, 2016, pp. 1135--1144.
+    \item S. Kaufman, S. Rosset, C. Perlich, and O. Stitelman, ``Leakage in data mining: Formulation, detection, and avoidance,'' \textit{ACM Transactions on Knowledge Discovery from Data (TKDD)}, vol. 6, no. 4, pp. 1--21, 2012.
+    \item S. Kapoor and A. Narayanan, ``Leakage and the reproducibility crisis in machine-learning-based science,'' \textit{Patterns}, vol. 4, no. 9, p. 100804, 2023.
+    \item D. Sculley, G. Holt, D. Golovin, E. Davydov, T. Phillips, D. Ebner, V. Chaudhary, M. Young, J.-F. Crespo, and D. Dennison, ``Hidden technical debt in machine learning systems,'' in \textit{Advances in Neural Information Processing Systems (NeurIPS)}, vol. 28, 2015.
+    \item D. Kreuzberger, N. K\"{u}hl, and S. Hirschl, ``Machine learning operations (MLOps): Overview, definition, and architecture,'' \textit{IEEE Access}, vol. 11, pp. 31866--31879, 2023.
+    \item D. Merkel, ``Docker: Lightweight Linux containers for consistent development and deployment,'' \textit{Linux Journal}, vol. 2014, no. 239, p. 2, 2014.
+\end{enumerate}
+
+\end{document}
