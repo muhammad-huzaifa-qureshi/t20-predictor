@@ -2,7 +2,6 @@ import { Component, computed, inject, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { MODELS, ModelKind } from './model-config';
 import { PredictionResponse, PredictionService } from './prediction.service';
-const LOCAL_HOSTS = ['localhost', '127.0.0.1'];
 
 @Component({
   selector: 'app-root',
@@ -14,7 +13,7 @@ const LOCAL_HOSTS = ['localhost', '127.0.0.1'];
 export class App {
   private readonly api = inject(PredictionService);
   readonly models = MODELS;
-  readonly isLocal = LOCAL_HOSTS.includes(window.location.hostname);
+  readonly isLocal = !window.location.hostname.endsWith('.github.io');
   readonly currentYear = new Date().getFullYear();
   readonly activeKind = signal<ModelKind>('win');
   readonly active = computed(() => MODELS.find((m) => m.kind === this.activeKind())!);
