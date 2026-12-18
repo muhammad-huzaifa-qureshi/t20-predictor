@@ -272,6 +272,12 @@ pnpm build
 
 The backend command should end with `8 passed`. The build output is written to `frontend/dist/frontend/browser`.
 
+**Automated pytest verification & Flask API `/predict/win` response:**
+
+![Automated pytest API test suite passing 8 tests](screenshots/pytest-results.png)
+
+![Flask REST API /predict/win JSON response with SHAP contributions](screenshots/api-predict-win.png)
+
 ## Run with Docker
 
 Requires Docker Desktop. From the project root:
@@ -283,6 +289,12 @@ docker compose up --build
 Open http://localhost:4200. The API runs at http://localhost:5000 (health check: `/health`). Stop everything with `docker compose down`.
 
 The backend image runs Flask with the three XGBoost models. The frontend image runs the Angular dev server, which forwards `/api` requests to the backend service by name through `frontend/proxy.conf.docker.json`.
+
+**Docker Compose orchestration & built image footprints:**
+
+![Docker Compose running t20-backend and t20-frontend](screenshots/docker-compose-running.png)
+
+![Built Docker images for Flask backend and Angular frontend](screenshots/docker-images.png)
 
 ## AWS EC2 Deployment
 
